@@ -188,8 +188,26 @@ const STEP=[()=>{tone(95,42,.16,'sine',.75);hiss(.08,180,.3)},()=>tone(130,70,.1
 const ROAR=[()=>{tone(210,90,.7,'sawtooth',.6,0,26,50);hiss(.6,700,.4,0,250);say('Roar!',2)},()=>{tone(180,330,.4,'sawtooth',.35);tone(330,150,.5,'sawtooth',.35,.4);say('Hoooonk!',2)},()=>{for(let i=0;i<3;i++)tone(900,1300,.09,'square',.18,i*.13);say('Meep meep!',2)},()=>{S.boing();say('Boing!',2)}];
 let voice,lastSay=0,capT=0;
 const getV=()=>{try{const v=speechSynthesis.getVoices();voice=v.find(x=>/en[-_]GB/i.test(x.lang))}catch(e){}};getV();try{speechSynthesis.onvoiceschanged=getV}catch(e){}
-function say(t,p=1,who){if(!t)return;const now=performance.now();if(now-lastSay<(p>1?250:p?1500:2600))return false;lastSay=now;$('cap').textContent=t;capT=2.8;
- if(!save.mute)try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-GB';if(voice)u.voice=voice;u.pitch=who??DN[save.dino].pitch*(P.trick==='lemon'?1.4:1);u.volume=.85;speechSynthesis.speak(u)}catch(e){}return true}
+/* recorded voices: one sound file per dinosaur, cut up using voices/index.json; the device's own voice is the backup */
+const packs={},VN=['doris','noodle','zip','dumpling'];let vIndex=null,vWait=null,vNow=null,vNext=null,vTurn=0;
+async function get(u){for(let i=0;i<3;i++){try{const q=await fetch(u);if(q.ok)return q}catch(e){}await new Promise(z=>setTimeout(z,600*(i+1)))}throw 0}
+const index=()=>vIndex||(vIndex=get('voices/index.json').then(q=>q.json()).catch(()=>{vIndex=null;return{}}));
+function pack(i){const n=VN[i];return packs[n]||(packs[n]={state:'loading',p:(async()=>{try{const ix=await index();if(!ix[n])throw 0;const q=await get('voices/'+n+'.mp3?v='+ix.v),b=await q.arrayBuffer();packs[n].map=ix[n];packs[n].bytes=b;packs[n].state='ready'}catch(e){packs[n].state='none'}})()})}
+async function warm(){const d=save.dino;for(const i of[d,...[0,1,2,3].filter(i=>i!==d)])await pack(i).p}
+function cut(t,m){if(m[t])return[t];let q;if((q=t.match(/^(I am \w+!) (.+ please!) (Tap .+)$/)))q=q.slice(1);else if((q=t.match(/^(First .+,) (then .+)$/)))q=q.slice(1);else return null;return q.every(x=>m[x])?q:null}
+function hush(){vTurn++;vWait=null;vNext=null;if(vNow){vNow.nodes.forEach(n=>{try{n.stop()}catch(e){}});vNow=null}try{speechSynthesis.cancel()}catch(e){}}
+function robot(t){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-GB';if(voice)u.voice=voice;u.pitch=DN[save.dino].pitch;u.volume=.85;speechSynthesis.speak(u)}catch(e){}}
+async function utter(t){const turn=++vTurn,k=pack(save.dino);
+ if(k.state==='loading')await Promise.race([k.p,new Promise(z=>setTimeout(z,2500))]);if(turn!==vTurn||save.mute)return;
+ const bits=k.state==='ready'&&ac&&cut(t,k.map);window.__voice?.(t,!!bits);if(!bits){robot(t);return}
+ try{const bufs=await Promise.all(bits.map(b=>{const[o,l]=k.map[b];return new Promise((y,n)=>ac.decodeAudioData(k.bytes.slice(o,o+l),y,n))}));if(turn!==vTurn||save.mute)return;
+  const rate=P.trick==='lemon'?1.28:1;let at=ac.currentTime+.01;const nodes=bufs.map(b=>{const n=ac.createBufferSource(),g=ac.createGain();n.buffer=b;n.playbackRate.value=rate;g.gain.value=1.9;n.connect(g).connect(out);n.start(at);at+=b.duration/rate;return n});
+  vNow={nodes,until:performance.now()+(at-ac.currentTime)*1000}}catch(e){robot(t)}}
+/* p: 0 = only if quiet, 1 = wait for the current line to finish, 2 = straight away */
+function say(t,p=1){if(!t)return;const now=performance.now(),talking=vNow&&vNow.until>now;
+ if(p<2&&(talking||now-lastSay<(p?900:2600))){if(p)vNext={t,at:now};return false}
+ if(p>1&&now-lastSay<250)return false;hush();lastSay=now;$('cap').textContent=t;capT=3;if(!save.mute)utter(t);return true}
+function nextLine(){if(!vNext)return;const now=performance.now();if(now-vNext.at>4500){vNext=null;return}if(!(vNow&&vNow.until+120>now)&&now-lastSay>=900){const t=vNext.t;vNext=null;say(t,1)}}
 
 /* ---------- view ---------- */
 const cv=$('cv'),c=cv.getContext('2d');let W=0,H=0,s=1,dpr=1,w=0,h=0,safeB=0;
@@ -214,7 +232,7 @@ const rise=(k,n=1)=>{for(let i=0;i<n&&parts.length<130;i++)parts.push({k,x:cam+r
 /* ---------- what the dinosaur fancies ---------- */
 function chooseFood(list=FN){const pool=list.filter(k=>!recent.includes(k));const fresh=pool.filter(k=>!save.seen[k+zone(P.x)+save.dino]);const k=pick(fresh.length&&Math.random()<.7?fresh:pool.length?pool:list);recent.push(k);if(recent.length>5)recent.shift();return k}
 function newWant(quiet){if(save.bites>=5||ev||theEgg)return;wrong=0;const D=DN[save.dino];
- if(D.want==='food'||save.meals<1){const a=[chooseFood()];if(save.meals>=3&&save.bites<4&&Math.random()<.35)a.push(chooseFood());want={type:'food',list:a,i:0};if(!quiet)say(a[1]?`First ${F[a[0]].n}, then ${F[a[1]].n}, please!`:save.meals<1&&!save.bites?`I am ${DN[save.dino].n}! ${cap(F[a[0]].n)}, please! Tap the ${F[a[0]].n}!`:cap(F[a[0]].n)+', please!',2)}
+ if(D.want==='food'||save.meals<1){const a=[chooseFood()];if(save.meals>=3&&save.bites<4&&Math.random()<.35)a.push(chooseFood());want={type:'food',list:a,i:0};if(!quiet)say(a[1]?`First ${F[a[0]].n}, then ${F[a[1]].n}, please!`:save.meals<1&&!save.bites?`I am ${DN[save.dino].n}! ${cap(F[a[0]].n)}, please! Tap the ${F[a[0]].n}!`:cap(F[a[0]].n)+', please!')}
  else if(D.want==='colour'){const col=F[chooseFood(FN.filter(k=>COLS[F[k].c]))].c;want={type:'colour',c:col};if(!quiet)say(`Something ${col}, please!`)}
  else if(D.want==='size'){want={type:'size',k:chooseFood(),big:Math.random()<.5};if(!quiet)say(`${want.big?'The big':'The little'} ${F[want.k].n}, please!`)}
  else{const n=Math.min(Math.max(1,5-save.bites),1+(Math.random()*(save.meals?3:2)|0));want={type:'count',k:chooseFood(Object.keys(many)),n,i:0};if(!quiet)say(`${NW[n]} ${n>1?many[want.k]:F[want.k].n}, please!`)}
@@ -276,8 +294,8 @@ function finale(){if(mode!=='play'||ev||theEgg)return;const z=zone(P.x);ev={z,t:
  else{say('I am full! Custard slide! Wheeeee!',2);S.splosh()}}
 function endEv(){ev=null;save.meals++;save.bites=0;save.ate=[];save.egg=1;P.fat=0;pips();store();P.va=0;layEgg()}
 function layEgg(){want=null;theEgg={x:P.x+P.face*170,d:.72,h:h*.7,vh:0,n:0,t:0};say('Ooh! An egg! Tap it three times!',2)}
-function tapEgg(){const e=theEgg;e.n++;e.t=0;tone(300+e.n*150,500+e.n*150,.15,'triangle',.4);if(e.n<3){say(NUM[e.n],2,1.2);return}
- S.crash();S.tada();burst('shell',e.x,e.d,9);burst('star',e.x,e.d,9);const cr={s:(Math.random()*1e9|0),x:Math.round(((e.x%L)+L)%L)};save.crit.push(cr);if(save.crit.length>30)save.crit.shift();addCrit(cr,1);theEgg=null;save.egg=0;say('Three! It hatched! Hello, little friend!',2,1.2);
+function tapEgg(){const e=theEgg;e.n++;e.t=0;tone(300+e.n*150,500+e.n*150,.15,'triangle',.4);if(e.n<3){say(NUM[e.n],2);return}
+ S.crash();S.tada();burst('shell',e.x,e.d,9);burst('star',e.x,e.d,9);const cr={s:(Math.random()*1e9|0),x:Math.round(((e.x%L)+L)%L)};save.crit.push(cr);if(save.crit.length>30)save.crit.shift();addCrit(cr,1);theEgg=null;save.egg=0;say('Three! It hatched! Hello, little friend!',2);
  if(save.meals%3===0){sleepy=6}else later(1.8,()=>!want&&mode==='play'&&!ev&&newWant());store()}
 
 /* ---------- little friends: every egg hatches a different one ---------- */
@@ -380,7 +398,7 @@ const tsize=()=>P.trick==='lemon'?.45:P.trick==='orange'?1.12:1;
 /* ---------- each frame ---------- */
 function goTo(x,d,g){P.goal={x,d:clamp(d,0,.5),...g}}
 function update(dt){
- T+=dt;idle+=dt;if(capT>0&&(capT-=dt)<=0)$('cap').textContent='';
+ T+=dt;idle+=dt;nextLine();if(capT>0&&(capT-=dt)<=0)$('cap').textContent='';
  const run=jobs;jobs=[];run.forEach(j=>{j.t-=dt;j.t<=0?j.f():jobs.push(j)});
  if(P.eat){P.mouth=1;if((P.eat.t+=dt)>.34)P.eat=null}
  shakeT=Math.max(0,shakeT-dt);const D=DN[save.dino];
@@ -589,20 +607,20 @@ addEventListener('keydown',e=>{if(mode!=='play')return;const k={ArrowLeft:[-300,
 let lastUp=-9e9;function tap(el,fn){let id=null;el.addEventListener('pointerdown',e=>{id=e.pointerId});el.addEventListener('pointerup',e=>{if(e.pointerId!==id)return;id=null;lastUp=performance.now();wake();fn(e)});el.addEventListener('click',()=>{if(performance.now()-lastUp>700){wake();fn()}})}
 const urls={},url=k=>urls[k]||(urls[k]=(()=>{try{const a=document.createElement('canvas');a.width=a.height=96;a.getContext('2d').drawImage(IM[k],0,0,96,96);return a.toDataURL()}catch(e){return''}})());
 const pips=()=>[...$('pips').children].forEach((e,i)=>{const k=save.ate[i];e.classList.toggle('on',i<save.bites);e.style.backgroundImage=i<save.bites&&IM[k]?`url(${url(k)})`:''});
-function start(i){if(!ready)return;save.dino=i;store();mode='play';$('pick').hidden=$('bNew').hidden=true;$('bHome').hidden=$('pips').hidden=false;Object.assign(P,{eat:null,goal:null,act:null,trick:'',alt:0,va:0,vx:0,vd:0,neck:0,neckT:0,spin:0,fat:save.bites,sock:0});items=[];parts=[];ev=null;jobs=[];want=null;theEgg=null;thief=null;sleepy=0;recent=[];cam=P.x;idle=0;pips();S.tada();STEP[i]();lastSay=0;say(save.meals<1?'':DN[i].hi,2);P.d=.35;later(save.egg||save.bites>=5?1.6:save.meals<1?.35:2,()=>{if(save.egg)layEgg();else if(save.bites>=5)finale();else if(!want&&!ev)newWant()})}
+function start(i){if(!ready)return;hush();if(packs[VN[i]]?.state==='none')delete packs[VN[i]];pack(i);save.dino=i;store();mode='play';$('pick').hidden=$('bNew').hidden=true;$('bHome').hidden=$('pips').hidden=false;Object.assign(P,{eat:null,goal:null,act:null,trick:'',alt:0,va:0,vx:0,vd:0,neck:0,neckT:0,spin:0,fat:save.bites,sock:0});items=[];parts=[];ev=null;jobs=[];want=null;theEgg=null;thief=null;sleepy=0;recent=[];cam=P.x;idle=0;pips();S.tada();STEP[i]();lastSay=0;say(save.meals<1?'':DN[i].hi,2);P.d=.35;later(save.egg||save.bites>=5?1.6:save.meals<1?.35:2,()=>{if(save.egg)layEgg();else if(save.bites>=5)finale();else if(!want&&!ev)newWant()})}
 document.querySelectorAll('#pick button').forEach(b=>tap(b,()=>start(+b.dataset.d)));
-tap($('bHome'),()=>{if(ev){save.meals++;save.bites=0;save.ate=[];save.egg=1;store()}ev=null;mode='pick';want=null;jobs=[];$('bSun').hidden=true;$('pick').hidden=$('bNew').hidden=false;$('bHome').hidden=$('pips').hidden=true;$('cap').textContent='';S.pop()});
+tap($('bHome'),()=>{if(ev){save.meals++;save.bites=0;save.ate=[];save.egg=1;store()}ev=null;mode='pick';want=null;jobs=[];$('bSun').hidden=true;$('pick').hidden=$('bNew').hidden=false;$('bHome').hidden=$('pips').hidden=true;$('cap').textContent='';hush();S.pop()});
 tap($('bSun'),morning);
 const mute=()=>{$('sOn').toggleAttribute('hidden',save.mute);$('sOff').toggleAttribute('hidden',!save.mute)};mute();
-tap($('bSound'),()=>{save.mute=!save.mute;store();mute();if(out)out.gain.value=save.mute?0:.5;if(save.mute){try{speechSynthesis.cancel()}catch(e){}}else S.tada()});
+tap($('bSound'),()=>{save.mute=!save.mute;store();mute();if(out)out.gain.value=save.mute?0:.5;if(save.mute)hush();else S.tada()});
 let holdT=0;const bn=$('bNew');bn.addEventListener('pointerdown',()=>{clearInterval(holdT);const t0=performance.now();holdT=setInterval(()=>{const q=(performance.now()-t0)/1600;bn.style.setProperty('--p',Math.min(100,q*100)+'%');if(q>=1){stopHold();save.bites=0;save.meals=0;save.ate=[];save.crit=[];save.seen={};save.egg=0;critters=[];prints=[];P.x=cam=700;store();wake();S.tada();$('cap').textContent='All new again!';capT=2.5}},40)});
 const stopHold=()=>{clearInterval(holdT);bn.style.setProperty('--p','0%')};for(const t of['pointerup','pointercancel','pointerleave'])bn.addEventListener(t,stopHold);
 
 /* ---------- loop: rests when hidden, slows down when nobody is playing ---------- */
 let last=0,skip=0;function loop(t){requestAnimationFrame(loop);if(document.hidden||!ready)return;const slow=mode==='pick'?2:idle>45?4:1;if(++skip%slow)return;const dt=Math.min(.05,(t-last)/1000||.016);last=t;try{update(dt);draw()}catch(e){if(!window.__err){window.__err=String(e.stack||e);console.error(e)}}}
-document.addEventListener('visibilitychange',()=>{if(document.hidden){try{speechSynthesis.cancel()}catch(e){}ac?.suspend?.().catch?.(()=>{})}else wake()});
-load(Math.min(3,s*dpr*1.25)).then(()=>{requestAnimationFrame(loop)});
-window.__t={P,get hintT(){return hintT},get bub(){return bubR},home:()=>$('bHome').click(),save,get mode(){return mode},get items(){return items},get want(){return want},get ev(){return ev},get egg(){return theEgg},get parts(){return parts},get prints(){return prints},get jobs(){return jobs},get critters(){return critters},get thief(){return thief},set thiefT(v){thiefT=v},PROPS,fits,trick,start,newWant,offer,finale,endEv,bed,sx:x=>sx(x)*s,gy:d=>gy(d)*s,sc,s:()=>s,set cam(v){cam=v},get ready(){return ready},FN,put,use,hit};
+document.addEventListener('visibilitychange',()=>{if(document.hidden){hush();ac?.suspend?.().catch?.(()=>{})}else wake()});
+load(Math.min(3,s*dpr*1.25)).then(()=>{requestAnimationFrame(loop);setTimeout(warm,300)});
+window.__t={P,say,packs,VN,get now(){return vNow},get hintT(){return hintT},get bub(){return bubR},home:()=>$('bHome').click(),save,get mode(){return mode},get items(){return items},get want(){return want},get ev(){return ev},get egg(){return theEgg},get parts(){return parts},get prints(){return prints},get jobs(){return jobs},get critters(){return critters},get thief(){return thief},set thiefT(v){thiefT=v},PROPS,fits,trick,start,newWant,offer,finale,endEv,bed,sx:x=>sx(x)*s,gy:d=>gy(d)*s,sc,s:()=>s,set cam(v){cam=v},get ready(){return ready},FN,put,use,hit};
 }
 </script>
 </body>
