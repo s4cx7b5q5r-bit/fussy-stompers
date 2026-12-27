@@ -26,6 +26,8 @@ button:focus-visible{outline:5px solid #fff;outline-offset:-6px}
 #pips{position:absolute;z-index:4;top:calc(20px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;gap:5px;pointer-events:none}
 #pips i{width:38px;height:38px;background-size:84%!important;background-position:center!important;background-repeat:no-repeat!important;border-radius:50%;border:4px solid #43203f;background:#fff3d6;transition:.3s}
 #pips i.on{background-color:#ffe27a;transform:scale(1.15)}
+#ver{position:absolute;z-index:5;left:50%;bottom:calc(4px + env(safe-area-inset-bottom));transform:translateX(-50%);min-width:84px;height:46px;padding:0 14px;font-size:14px;color:#43203f;white-space:nowrap}
+#ver span{background:#fff3d6;border-radius:12px;padding:4px 10px}
 #cap{position:absolute;z-index:4;left:50%;bottom:calc(8px + env(safe-area-inset-bottom));transform:translateX(-50%);width:max-content;max-width:92%;background:#fff3d6;border:3px solid #43203f;border-radius:18px;padding:4px 14px;font-size:15px;text-align:center;pointer-events:none}
 #cap:empty{display:none}
 #pick{position:absolute;inset:0;z-index:3;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}
@@ -40,6 +42,7 @@ button:focus-visible{outline:5px solid #fff;outline-offset:-6px}
 <canvas id="cv" aria-label="Dinosaur world. Tap to walk, tap food to eat it."></canvas>
 <div id="pick"><button data-d="0" aria-label="Doris, the stomping T. rex"></button><button data-d="1" aria-label="Noodle, the long-neck"></button><button data-d="2" aria-label="Zip, the tiny fast one"></button><button data-d="3" aria-label="Dumpling, the round rolling one"></button></div>
 <button id="bNew">Hold: start again</button>
+<button id="ver" aria-label="Version number. Tap five times to get the newest version"><span></span></button>
 <div id="pips" hidden><i></i><i></i><i></i><i></i><i></i></div>
 <button class="ib" id="bHome" hidden aria-label="Pick a different dinosaur"><svg viewBox="0 0 40 40"><path d="M5 34V20Q6 6 20 5q14 1 15 15v14H25V24q-5-6-10 0v10Z" fill="#19b8a4" stroke="#43203f" stroke-width="3.5" stroke-linejoin="round"/></svg></button>
 <button class="ib" id="bSound" aria-label="Sound on or off"><svg viewBox="0 0 40 40" fill="none" stroke="#43203f" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 15h7l9-8v26l-9-8H5Z" fill="#3cc4ff"/><path id="sOn" d="M27 14q5 6 0 12M32 9q9 11 0 22"/><path id="sOff" hidden d="M27 15l9 10M36 15l-9 10" stroke="#e0202c"/></svg></button>
@@ -47,6 +50,7 @@ button:focus-visible{outline:5px solid #fff;outline-offset:-6px}
 <div id="cap" aria-live="polite"></div>
 <script>
 {
+const VERSION='1.0.0';
 const $=i=>document.getElementById(i),INK='#43203f',TAU=Math.PI*2;
 const pick=a=>a[Math.random()*a.length|0],rnd=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),lerp=(a,b,t)=>a+(b-a)*t;
 const RM=matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -190,8 +194,8 @@ let voice,lastSay=0,capT=0;
 const getV=()=>{try{const v=speechSynthesis.getVoices();voice=v.find(x=>/en[-_]GB/i.test(x.lang))}catch(e){}};getV();try{speechSynthesis.onvoiceschanged=getV}catch(e){}
 /* recorded voices: one sound file per dinosaur, cut up using voices/index.json; the device's own voice is the backup */
 const packs={},VN=['doris','noodle','zip','dumpling'];let vIndex=null,vWait=null,vNow=null,vNext=null,vTurn=0;
-async function get(u){for(let i=0;i<3;i++){try{const q=await fetch(u);if(q.ok)return q}catch(e){}await new Promise(z=>setTimeout(z,600*(i+1)))}throw 0}
-const index=()=>vIndex||(vIndex=get('voices/index.json').then(q=>q.json()).catch(()=>{vIndex=null;return{}}));
+async function get(u,o){for(let i=0;i<3;i++){try{const q=await fetch(u,o);if(q.ok)return q}catch(e){}await new Promise(z=>setTimeout(z,600*(i+1)))}throw 0}
+const index=()=>vIndex||(vIndex=get('voices/index.json',{cache:'no-cache'}).then(q=>q.json()).catch(()=>{vIndex=null;return{}}));
 function pack(i){const n=VN[i];return packs[n]||(packs[n]={state:'loading',p:(async()=>{try{const ix=await index();if(!ix[n])throw 0;const q=await get('voices/'+n+'.mp3?v='+ix.v),b=await q.arrayBuffer();packs[n].map=ix[n];packs[n].bytes=b;packs[n].state='ready'}catch(e){packs[n].state='none'}})()})}
 async function warm(){const d=save.dino;for(const i of[d,...[0,1,2,3].filter(i=>i!==d)])await pack(i).p}
 function cut(t,m){if(m[t])return[t];let q;if((q=t.match(/^(I am \w+!) (.+ please!) (Tap .+)$/)))q=q.slice(1);else if((q=t.match(/^(First .+,) (then .+)$/)))q=q.slice(1);else return null;return q.every(x=>m[x])?q:null}
@@ -270,7 +274,7 @@ function eat(it,ok){recent.includes(it.k)||recent.push(it.k);trick(it.k);save.bi
  let line=ok?F[it.k].yes:null;
  if(ok&&want.type==='count'){want.i++;line=NUM[want.i];if(want.i>=want.n)later(1.1,()=>say(F[it.k].yes))}
  else if(ok&&want.type==='food'){want.i++;}
- if(line)say(line,2);
+ if(want?.type==='count'&&ok){if(line)say(line,2)}else if(ok){say(NUM[Math.min(5,save.bites)],2);say(line,1)}else say(NUM[Math.min(5,save.bites)],1);
  store();
  if(save.bites>=5){want=null;later(1.6,finale);return}
  if(ok&&(want.type==='colour'||want.type==='size'||want.i>=(want.n||want.list.length))){want=null;later(1.9,()=>{if(!want&&!ev&&mode==='play'&&!sleepy)newWant()})}
@@ -607,14 +611,25 @@ addEventListener('keydown',e=>{if(mode!=='play')return;const k={ArrowLeft:[-300,
 let lastUp=-9e9;function tap(el,fn){let id=null;el.addEventListener('pointerdown',e=>{id=e.pointerId});el.addEventListener('pointerup',e=>{if(e.pointerId!==id)return;id=null;lastUp=performance.now();wake();fn(e)});el.addEventListener('click',()=>{if(performance.now()-lastUp>700){wake();fn()}})}
 const urls={},url=k=>urls[k]||(urls[k]=(()=>{try{const a=document.createElement('canvas');a.width=a.height=96;a.getContext('2d').drawImage(IM[k],0,0,96,96);return a.toDataURL()}catch(e){return''}})());
 const pips=()=>[...$('pips').children].forEach((e,i)=>{const k=save.ate[i];e.classList.toggle('on',i<save.bites);e.style.backgroundImage=i<save.bites&&IM[k]?`url(${url(k)})`:''});
-function start(i){if(!ready)return;hush();if(packs[VN[i]]?.state==='none')delete packs[VN[i]];pack(i);save.dino=i;store();mode='play';$('pick').hidden=$('bNew').hidden=true;$('bHome').hidden=$('pips').hidden=false;Object.assign(P,{eat:null,goal:null,act:null,trick:'',alt:0,va:0,vx:0,vd:0,neck:0,neckT:0,spin:0,fat:save.bites,sock:0});items=[];parts=[];ev=null;jobs=[];want=null;theEgg=null;thief=null;sleepy=0;recent=[];cam=P.x;idle=0;pips();S.tada();STEP[i]();lastSay=0;say(save.meals<1?'':DN[i].hi,2);P.d=.35;later(save.egg||save.bites>=5?1.6:save.meals<1?.35:2,()=>{if(save.egg)layEgg();else if(save.bites>=5)finale();else if(!want&&!ev)newWant()})}
+function start(i){if(!ready)return;hush();if(packs[VN[i]]?.state==='none')delete packs[VN[i]];pack(i);save.dino=i;store();mode='play';$('pick').hidden=$('bNew').hidden=$('ver').hidden=true;$('bHome').hidden=$('pips').hidden=false;Object.assign(P,{eat:null,goal:null,act:null,trick:'',alt:0,va:0,vx:0,vd:0,neck:0,neckT:0,spin:0,fat:save.bites,sock:0});items=[];parts=[];ev=null;jobs=[];want=null;theEgg=null;thief=null;sleepy=0;recent=[];cam=P.x;idle=0;pips();S.tada();STEP[i]();lastSay=0;say(save.meals<1?'':DN[i].hi,2);P.d=.35;later(save.egg||save.bites>=5?1.6:save.meals<1?.35:2,()=>{if(save.egg)layEgg();else if(save.bites>=5)finale();else if(!want&&!ev)newWant()})}
 document.querySelectorAll('#pick button').forEach(b=>tap(b,()=>start(+b.dataset.d)));
-tap($('bHome'),()=>{if(ev){save.meals++;save.bites=0;save.ate=[];save.egg=1;store()}ev=null;mode='pick';want=null;jobs=[];$('bSun').hidden=true;$('pick').hidden=$('bNew').hidden=false;$('bHome').hidden=$('pips').hidden=true;$('cap').textContent='';hush();S.pop()});
+tap($('bHome'),()=>{if(ev){save.meals++;save.bites=0;save.ate=[];save.egg=1;store()}ev=null;mode='pick';want=null;jobs=[];$('bSun').hidden=true;$('pick').hidden=$('bNew').hidden=$('ver').hidden=false;$('bHome').hidden=$('pips').hidden=true;$('cap').textContent='';hush();S.pop()});
 tap($('bSun'),morning);
 const mute=()=>{$('sOn').toggleAttribute('hidden',save.mute);$('sOff').toggleAttribute('hidden',!save.mute)};mute();
 tap($('bSound'),()=>{save.mute=!save.mute;store();mute();if(out)out.gain.value=save.mute?0:.5;if(save.mute)hush();else S.tada()});
 let holdT=0;const bn=$('bNew');bn.addEventListener('pointerdown',()=>{clearInterval(holdT);const t0=performance.now();holdT=setInterval(()=>{const q=(performance.now()-t0)/1600;bn.style.setProperty('--p',Math.min(100,q*100)+'%');if(q>=1){stopHold();save.bites=0;save.meals=0;save.ate=[];save.crit=[];save.seen={};save.egg=0;critters=[];prints=[];P.x=cam=700;store();wake();S.tada();$('cap').textContent='All new again!';capT=2.5}},40)});
 const stopHold=()=>{clearInterval(holdT);bn.style.setProperty('--p','0%')};for(const t of['pointerup','pointercancel','pointerleave'])bn.addEventListener(t,stopHold);
+
+/* ---------- version: five quick taps fetch the newest game, saved progress is never touched ---------- */
+{const el=$('ver').firstChild,name='v'+VERSION;let taps=0,first=-9e9,busy=false,back=0;
+ const note=(t,ms)=>{clearTimeout(back);el.textContent=t;if(ms)back=setTimeout(()=>el.textContent=name,ms)};note(name);
+ async function newest(){busy=true;note('Checking…');const stop=new AbortController(),late=setTimeout(()=>stop.abort(),12000);
+  try{const q=await fetch('./?fresh='+Date.now(),{cache:'no-store',signal:stop.signal}),t=q.ok?await q.text():'';if(!t.includes("const VERSION='"))throw 0;
+   await Promise.allSettled(['./','index.html'].map(u=>fetch(u,{cache:'reload',signal:stop.signal})));clearTimeout(late);store();
+   try{sessionStorage.setItem('fussyFresh',VERSION)}catch(e){}location.replace('./?fresh='+Date.now())}
+  catch(e){clearTimeout(late);busy=false;note('No internet. Try again later',3500)}}
+ tap($('ver'),()=>{if(busy)return;const n=performance.now();if(n-first>4000){taps=0;first=n}if(++taps>=5){taps=0;first=-9e9;newest()}else if(taps>1)note(5-taps+' more',1500)});
+ try{const was=sessionStorage.getItem('fussyFresh');if(was){sessionStorage.removeItem('fussyFresh');note(name+(was===VERSION?' is the newest':' Updated!'),6000)}if(location.search.includes('fresh='))history.replaceState(null,'',location.pathname)}catch(e){}}
 
 /* ---------- loop: rests when hidden, slows down when nobody is playing ---------- */
 let last=0,skip=0;function loop(t){requestAnimationFrame(loop);if(document.hidden||!ready)return;const slow=mode==='pick'?2:idle>45?4:1;if(++skip%slow)return;const dt=Math.min(.05,(t-last)/1000||.016);last=t;try{update(dt);draw()}catch(e){if(!window.__err){window.__err=String(e.stack||e);console.error(e)}}}
